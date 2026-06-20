@@ -1,0 +1,516 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Twitch Duck Pool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tmi.js/1.8.5/tmi.min.js"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+            position: relative;
+        }
+
+        .water-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: 
+                radial-gradient(circle at 20% 30%, rgba(255,255,255,0.1) 0%, transparent 5%),
+                radial-gradient(circle at 70% 60%, rgba(255,255,255,0.1) 0%, transparent 6%);
+            background-size: 200px 200px;
+            animation: moveWater 20s linear infinite;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        @keyframes moveWater {
+            0% { background-position: 0px 0px; }
+            100% { background-position: 200px 200px; }
+        }
+
+        .duck-container {
+            position: absolute;
+            top: 0; left: 0;
+            will-change: transform;
+            margin-left: -40px; 
+            margin-top: -40px;
+            z-index: 10;
+        }
+
+        .duck-flipper {
+            transition: transform 0.3s ease-in-out;
+            transform-origin: center center;
+        }
+
+        .duck-sprite {
+            width: 90px;
+            height: 90px;
+            transform-origin: center center;
+            filter: drop-shadow(0 12px 10px rgba(0,0,0,0.3));
+        }
+
+        /* Enhanced Rubber Duck wobble */
+        .bobbing { 
+            animation: bob 2s ease-in-out infinite; 
+        }
+        .spinning { 
+            animation: spin 1s cubic-bezier(0.25, 1, 0.5, 1); 
+        }
+
+        @keyframes bob {
+            0%, 100% { transform: translateY(0) rotate(0deg); }
+            33% { transform: translateY(-4px) rotate(-3deg); }
+            66% { transform: translateY(-8px) rotate(2deg) scaleY(0.97); }
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(180deg) scale(1.2); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+
+        .duck-name {
+            position: absolute;
+            bottom: -15px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.6);
+            color: white;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: bold;
+            white-space: nowrap;
+            pointer-events: none;
+        }
+
+        .chat-bubble {
+            position: absolute;
+            top: -50px;
+            left: 50%;
+            transform: translateX(-50%) scale(0.8);
+            background: white;
+            color: #1f2937;
+            padding: 8px 14px;
+            border-radius: 16px;
+            font-size: 14px;
+            font-weight: 700;
+            white-space: nowrap;
+            max-width: 220px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            opacity: 0;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            pointer-events: none;
+            box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+            z-index: 20;
+            border: 2px solid #f3f4f6;
+        }
+
+        .chat-bubble::after {
+            content: '';
+            position: absolute;
+            bottom: -8px;
+            left: 50%;
+            margin-left: -8px;
+            border-width: 8px 8px 0;
+            border-style: solid;
+            border-color: white transparent transparent transparent;
+        }
+
+        .chat-bubble.show {
+            opacity: 1;
+            transform: translateX(-50%) scale(1);
+            top: -65px;
+        }
+
+        #setup-modal { backdrop-filter: blur(8px); }
+    </style>
+</head>
+<body>
+
+    <div class="water-overlay"></div>
+    <div id="pool" class="w-full h-full relative"></div>
+
+    <!-- Connection Setup Modal -->
+    <div id="setup-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full">
+            <div class="flex justify-center mb-4">
+                <div class="w-24 h-24 drop-shadow-lg" id="modal-duck-icon"></div>
+            </div>
+            <h2 class="text-2xl font-bold text-center text-gray-800 mb-2">Twitch Duck Pool</h2>
+            <p class="text-center text-gray-500 mb-4 text-sm">Every chatter drops a rubber duck in the pool!</p>
+            
+            <!-- Error Box -->
+            <div id="error-box" class="hidden bg-red-100 text-red-700 p-3 rounded-lg text-sm mb-4 text-center font-semibold"></div>
+
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Target Twitch Channel *</label>
+                    <input type="text" id="channel-input" placeholder="e.g. ninja" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                </div>
+                
+                <div class="border-t pt-4 mt-2">
+                    <p class="text-xs text-gray-400 mb-2 font-semibold uppercase tracking-wider">Optional Bot Settings</p>
+                    <div class="space-y-3">
+                        <div>
+                            <input type="text" id="bot-username" placeholder="Bot Username (Optional)" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm">
+                        </div>
+                        <div>
+                            <input type="password" id="bot-token" placeholder="Bot OAuth Token (Optional)" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col space-y-2 mt-4">
+                    <button id="connect-btn" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded-lg transition duration-200 shadow-md">
+                        Connect to Twitch
+                    </button>
+                    <button id="demo-btn" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-4 rounded-lg transition duration-200 shadow-md">
+                        Run Demo / Test Mode
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Status indicator -->
+    <div id="status-ui" class="fixed top-4 right-4 bg-white/90 backdrop-blur-sm px-4 py-2 rounded-full shadow-lg font-semibold text-gray-700 z-40 hidden flex items-center space-x-2">
+        <div id="status-dot" class="w-3 h-3 rounded-full bg-yellow-400 animate-pulse"></div>
+        <span id="status-text">Connecting...</span>
+    </div>
+
+    <script>
+        const poolEl = document.getElementById('pool');
+        const ducks = {}; 
+
+        const STATES = { IDLE: 0, SWIMMING: 1, SPINNING: 2 };
+
+        // Highly detailed rubber duck SVG with shadows, highlights, and plump curves
+        function generateDuckSVG(color) {
+            return `
+                <svg viewBox="0 0 100 100" class="w-full h-full overflow-visible">
+                    <!-- Cute Upturned Tail -->
+                    <path d="M 28 60 C 10 50, 5 35, 15 40 C 22 43, 28 52, 32 58 Z" fill="${color}" />
+                    
+                    <!-- Main Body & Head Base -->
+                    <g fill="${color}">
+                        <!-- Plump Body -->
+                        <path d="M 20 65 C 10 95, 85 95, 85 65 C 85 45, 45 45, 20 65 Z" />
+                        <!-- Round Head -->
+                        <circle cx="68" cy="35" r="22" />
+                        <!-- Neck Bridge to fill gap smoothly -->
+                        <path d="M 48 40 C 48 40, 68 40, 80 60 C 80 60, 55 60, 48 40 Z" />
+                    </g>
+                    
+                    <!-- 3D Shading (Shadows for volume) -->
+                    <!-- Bottom shadow -->
+                    <path d="M 20 65 C 10 95, 85 95, 85 65 C 80 85, 30 85, 20 65 Z" fill="rgba(0,0,0,0.15)" />
+                    <!-- Neck shadow (under head) -->
+                    <path d="M 48 52 C 55 58, 70 58, 80 52 C 75 60, 55 60, 48 52 Z" fill="rgba(0,0,0,0.1)" />
+                    
+                    <!-- Wing -->
+                    <path d="M 35 65 C 45 50, 68 55, 60 72 C 55 82, 40 80, 35 65 Z" fill="rgba(0,0,0,0.1)" />
+                    <!-- Wing Gloss Highlight -->
+                    <path d="M 38 65 C 45 55, 60 58, 55 70" stroke="rgba(255,255,255,0.4)" stroke-width="2.5" stroke-linecap="round" fill="none" />
+
+                    <!-- Plastic Highlights (Reflections to make it look wet/rubbery) -->
+                    <!-- Head curve highlight -->
+                    <path d="M 54 22 A 18 18 0 0 1 76 22" stroke="rgba(255,255,255,0.6)" stroke-width="3.5" stroke-linecap="round" fill="none" />
+                    <!-- Body front curve highlight -->
+                    <path d="M 28 72 C 35 78, 55 80, 70 72" stroke="rgba(255,255,255,0.4)" stroke-width="3.5" stroke-linecap="round" fill="none" />
+
+                    <!-- Classic Fat Rubber Duck Beak -->
+                    <path d="M 85 32 C 110 30, 108 46, 88 46 C 83 46, 80 40, 85 32 Z" fill="#F97316" />
+                    <!-- Beak smile line -->
+                    <path d="M 85 39 Q 96 39 102 43" stroke="#C2410C" stroke-width="1.5" fill="none" stroke-linecap="round" />
+                    <!-- Beak highlight -->
+                    <path d="M 88 34 Q 93 33 97 34" stroke="rgba(255,255,255,0.6)" stroke-width="1.5" stroke-linecap="round" fill="none" />
+
+                    <!-- Cute Anime/Toy Eye -->
+                    <circle cx="74" cy="30" r="4.5" fill="#1F2937" />
+                    <!-- Double Catchlight -->
+                    <circle cx="72" cy="28" r="1.5" fill="#FFFFFF" />
+                    <circle cx="75" cy="31" r="0.8" fill="#FFFFFF" />
+                </svg>
+            `;
+        }
+
+        // Render the modal duck icon
+        document.getElementById('modal-duck-icon').innerHTML = generateDuckSVG('#FACC15');
+
+        class Duck {
+            constructor(username, color) {
+                this.username = username;
+                this.color = color || '#FACC15'; 
+                
+                this.x = Math.random() * (window.innerWidth - 100) + 50;
+                this.y = Math.random() * (window.innerHeight - 100) + 50;
+                this.vx = 0;
+                this.vy = 0;
+                this.speed = 0.5 + Math.random() * 1.5; 
+                
+                this.targetX = this.x;
+                this.targetY = this.y;
+                
+                this.state = STATES.IDLE;
+                this.stateTimer = 0;
+                this.facingRight = true;
+                
+                this.bubbleTimeout = null;
+
+                this.initDOM();
+            }
+
+            initDOM() {
+                this.container = document.createElement('div');
+                this.container.className = 'duck-container';
+                
+                this.bubbleEl = document.createElement('div');
+                this.bubbleEl.className = 'chat-bubble';
+                this.container.appendChild(this.bubbleEl);
+                
+                // Separation of concerns: 
+                // flipper handles direction (JS), sprite handles bobbing (CSS)
+                this.flipper = document.createElement('div');
+                this.flipper.className = 'duck-flipper';
+                
+                this.sprite = document.createElement('div');
+                this.sprite.className = 'duck-sprite bobbing';
+                this.sprite.innerHTML = generateDuckSVG(this.color);
+                
+                this.flipper.appendChild(this.sprite);
+                this.container.appendChild(this.flipper);
+
+                const nameEl = document.createElement('div');
+                nameEl.className = 'duck-name';
+                nameEl.innerText = this.username;
+                nameEl.style.textShadow = `0 0 4px ${this.color}`;
+                this.container.appendChild(nameEl);
+
+                poolEl.appendChild(this.container);
+                this.updateTransform();
+            }
+
+            say(message) {
+                this.bubbleEl.innerText = message;
+                this.bubbleEl.classList.add('show');
+                
+                if (this.bubbleTimeout) clearTimeout(this.bubbleTimeout);
+                
+                this.bubbleTimeout = setTimeout(() => {
+                    this.bubbleEl.classList.remove('show');
+                }, 4000);
+
+                if (Math.random() > 0.6 && this.state !== STATES.SPINNING) {
+                    this.sprite.classList.add('spinning');
+                    setTimeout(() => {
+                        this.sprite.classList.remove('spinning');
+                    }, 1000);
+                }
+            }
+
+            setTarget(tx, ty) {
+                this.targetX = tx;
+                this.targetY = ty;
+                
+                const dx = tx - this.x;
+                const dy = ty - this.y;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                
+                if (dist > 0) {
+                    this.vx = (dx / dist) * this.speed;
+                    this.vy = (dy / dist) * this.speed;
+                }
+                
+                if (this.vx > 0.1) this.facingRight = true;
+                else if (this.vx < -0.1) this.facingRight = false;
+            }
+
+            update(dt) {
+                this.stateTimer -= dt;
+
+                if (this.stateTimer <= 0) {
+                    this.pickNewState();
+                }
+
+                if (this.state === STATES.SWIMMING) {
+                    this.x += this.vx;
+                    this.y += this.vy;
+
+                    const dx = this.targetX - this.x;
+                    const dy = this.targetY - this.y;
+                    if (Math.sqrt(dx*dx + dy*dy) < 5) {
+                        this.state = STATES.IDLE;
+                        this.stateTimer = 2000 + Math.random() * 3000;
+                    }
+
+                    const pad = 60;
+                    if (this.x < pad) { this.x = pad; this.vx *= -1; this.facingRight = true; }
+                    if (this.x > window.innerWidth - pad) { this.x = window.innerWidth - pad; this.vx *= -1; this.facingRight = false; }
+                    if (this.y < pad) { this.y = pad; this.vy *= -1; }
+                    if (this.y > window.innerHeight - pad) { this.y = window.innerHeight - pad; this.vy *= -1; }
+                }
+
+                this.updateTransform();
+            }
+
+            pickNewState() {
+                const rand = Math.random();
+                if (rand < 0.6) {
+                    this.state = STATES.SWIMMING;
+                    this.stateTimer = 10000; 
+                    this.setTarget(
+                        Math.random() * (window.innerWidth - 120) + 60,
+                        Math.random() * (window.innerHeight - 120) + 60
+                    );
+                } else {
+                    this.state = STATES.IDLE;
+                    this.stateTimer = 2000 + Math.random() * 4000;
+                    this.vx = 0;
+                    this.vy = 0;
+                }
+            }
+
+            updateTransform() {
+                this.container.style.transform = `translate(${this.x}px, ${this.y}px)`;
+                this.container.style.zIndex = Math.floor(this.y);
+                this.flipper.style.transform = this.facingRight ? 'scaleX(1)' : 'scaleX(-1)';
+            }
+        }
+
+        let lastTime = 0;
+        function animate(timestamp) {
+            const dt = timestamp - lastTime;
+            lastTime = timestamp;
+
+            if (dt < 100) {
+                Object.values(ducks).forEach(duck => duck.update(dt));
+            }
+
+            requestAnimationFrame(animate);
+        }
+        requestAnimationFrame(animate);
+
+        // Core App Logic
+        function showError(msg) {
+            const errBox = document.getElementById('error-box');
+            errBox.innerText = msg;
+            errBox.classList.remove('hidden');
+        }
+
+        function setupUI(statusStr, dotColorClass) {
+            document.getElementById('setup-modal').classList.add('hidden');
+            const statusUI = document.getElementById('status-ui');
+            const statusText = document.getElementById('status-text');
+            const statusDot = document.getElementById('status-dot');
+            statusUI.classList.remove('hidden');
+            statusText.innerText = statusStr;
+            statusDot.className = `w-3 h-3 rounded-full ${dotColorClass}`;
+        }
+
+        function handleIncomingMessage(username, userColor, message) {
+            if (!ducks[username]) {
+                ducks[username] = new Duck(username, userColor);
+            }
+            const duck = ducks[username];
+            duck.say(message);
+
+            if (message.toLowerCase() === '!quack') {
+                duck.sprite.classList.add('spinning');
+                setTimeout(() => duck.sprite.classList.remove('spinning'), 1000);
+            }
+        }
+
+        // Live Twitch Connection
+        document.getElementById('connect-btn').addEventListener('click', () => {
+            const channel = document.getElementById('channel-input').value.trim();
+            const botUser = document.getElementById('bot-username').value.trim();
+            const botToken = document.getElementById('bot-token').value.trim();
+
+            if (!channel) {
+                showError("Please enter a target Twitch channel!");
+                return;
+            }
+
+            setupUI("Connecting...", "bg-yellow-400 animate-pulse");
+
+            const clientOptions = {
+                connection: { reconnect: true, secure: true },
+                channels: [channel]
+            };
+
+            if (botUser && botToken) {
+                clientOptions.identity = {
+                    username: botUser,
+                    password: botToken.startsWith('oauth:') ? botToken : `oauth:${botToken}`
+                };
+            }
+
+            const client = new tmi.Client(clientOptions);
+
+            client.connect().then(() => {
+                setupUI(`Connected to #${channel}`, "bg-green-500");
+            }).catch(err => {
+                console.error(err);
+                setupUI(`Connection Blocked/Failed`, "bg-red-500");
+            });
+
+            client.on('message', (channelName, tags, message, self) => {
+                if (self) return;
+                const username = tags['display-name'] || tags.username;
+                const userColor = tags.color || null;
+                handleIncomingMessage(username, userColor, message);
+
+                if (message.toLowerCase() === '!quack' && botUser && botToken) {
+                    client.say(channelName, `@${username} quacks happily! 🦆💦`);
+                }
+            });
+        });
+
+        // Test / Demo Mode Logic
+        document.getElementById('demo-btn').addEventListener('click', () => {
+            setupUI("Demo Mode Active", "bg-purple-500");
+            
+            const demoUsers = [
+                { name: 'Ninja', color: '#00FF00' },
+                { name: 'Pokimane', color: '#FF69B4' },
+                { name: 'xQc', color: '#1E90FF' },
+                { name: 'KaiCenat', color: '#FF4500' },
+                { name: 'Lirik', color: '#9370DB' }
+            ];
+
+            const demoMessages = [
+                "Hello stream!", "PogChamp", "!quack", 
+                "This duck pool is awesome", "LUL", "W stream", 
+                "Can my duck spin?", "!quack", "kappa"
+            ];
+
+            let spawns = 0;
+            const initInterval = setInterval(() => {
+                if (spawns >= 3) clearInterval(initInterval);
+                const user = demoUsers[Math.floor(Math.random() * demoUsers.length)];
+                const msg = demoMessages[Math.floor(Math.random() * demoMessages.length)];
+                handleIncomingMessage(user.name, user.color, msg);
+                spawns++;
+            }, 800);
+
+            setInterval(() => {
+                const user = demoUsers[Math.floor(Math.random() * demoUsers.length)];
+                const msg = demoMessages[Math.floor(Math.random() * demoMessages.length)];
+                handleIncomingMessage(user.name, user.color, msg);
+            }, 3000);
+        });
+
+    </script>
+</body>
+</html>
+
